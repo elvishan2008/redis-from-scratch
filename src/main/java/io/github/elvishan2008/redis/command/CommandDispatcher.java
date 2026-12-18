@@ -1,0 +1,66 @@
+package io.github.elvishan2008.redis.command;
+
+import io.github.elvishan2008.redis.protocol.RespValue;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+
+/** Turns a request (an array of bulk strings) into a reply by looking up the command by name. */
+public final class CommandDispatcher {
+
+    private final Map<String, Command> commands = new HashMap<>();
+
+    public CommandDispatcher() {
+        register("PING", args -> switch (args.size()) {
+            case 0 -> RespValue.SimpleString.PONG;
+            case 1 -> new RespValue.BulkString(args.getFirst());
+            default -> Replies.wrongArity("ping");
+        });
+        register("ECHO", args -> args.size() == 1
+                ? new RespValue.BulkString(args.getFirst())
+                : Replies.wrongArity("echo"));
+        // redis-cli sends "COMMAND DOCS" on connect to power its hints. An empty answer is enough.
+        register("COMMAND", args -> RespValue.Array.EMPTY);
+    }
+
+    public void register(String name, Command command) {
+        commands.put(name.toUpperCase(Locale.ROOT), command);
+    }
+
+    /** Returns the reply, or {@code null} when the request asks for none (an empty inline line). */
+    public RespValue dispatch(RespValue request) {
+        if (!(request instanceof RespValue.Array array) || array.isNil()) {
+            return new RespValue.ErrorReply("ERR Protocol error: expected an array of bulk strings");
+        }
+        if (array.elements().isEmpty()) {
+            return null;
+        }
+        List<byte[]> words = new ArrayList<>(array.elements().size());
+        for (RespValue element : array.elements()) {
+            if (!(element instanceof RespValue.BulkString bulk) || bulk.isNil()) {
+                return new RespValue.ErrorReply("ERR Protocol error: expected an array of bulk strings");
+            }
+            words.add(bulk.bytes());
+        }
+        String name = new String(words.getFirst(), StandardCharsets.UTF_8);
+        List<byte[]> args = words.subList(1, words.size());
+        Command command = commands.get(name.toUpperCase(Locale.ROOT));
+        if (command == null) {
+            return unknownCommand(name, args);
+        }
+        return command.execute(args);
+    }
+
+    private static RespValue unknownCommand(String name, List<byte[]> args) {
+        StringBuilder message = new StringBuilder("ERR unknown command '")
+                .append(name)
+                .append("', with args beginning with: ");
+        for (byte[] arg : args) {
+            message.append('\'').append(new String(arg, StandardCharsets.UTF_8)).append("' ");
+        }
+        return new RespValue.ErrorReply(message.toString());
+    }
+}
