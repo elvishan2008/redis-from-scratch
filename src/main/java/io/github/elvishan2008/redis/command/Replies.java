@@ -13,4 +13,8 @@ public final class Replies {
         return new RespValue.ErrorReply(
                 "ERR wrong number of arguments for '" + command.toLowerCase(Locale.ROOT) + "' command");
     }
+
+    public static RespValue syntaxError() {
+        return new RespValue.ErrorReply("ERR syntax error");
+    }
 }
