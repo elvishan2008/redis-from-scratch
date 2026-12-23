@@ -79,6 +79,16 @@ class RedisServerTest {
     }
 
     @Test
+    void clientsShareOneKeyspace() throws IOException {
+        try (Socket first = connect(); Socket second = connect()) {
+            send(first, "*3\r\n$3\r\nSET\r\n$1\r\nk\r\n$5\r\na\r\nb!\r\n");
+            assertEquals("+OK\r\n", receive(first, 5));
+            send(second, "GET k\r\nGET missing\r\nDEL k\r\n");
+            assertEquals("$5\r\na\r\nb!\r\n$-1\r\n:1\r\n", receive(second, 11 + 5 + 4));
+        }
+    }
+
+    @Test
     void reportsProtocolErrorThenClosesTheConnection() throws IOException {
         try (Socket socket = connect()) {
             send(socket, "$abc\r\n");

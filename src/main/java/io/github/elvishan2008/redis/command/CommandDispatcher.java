@@ -1,17 +1,27 @@
 package io.github.elvishan2008.redis.command;
 
 import io.github.elvishan2008.redis.protocol.RespValue;
+import io.github.elvishan2008.redis.store.Keyspace;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.locks.ReentrantLock;
 
-/** Turns a request (an array of bulk strings) into a reply by looking up the command by name. */
+/**
+ * Turns a request (an array of bulk strings) into a reply by looking up the command by name.
+ *
+ * <p>Every connection has its own thread, but commands run one at a time, as they do in Redis. That
+ * makes each command atomic, including those that touch several keys.
+ */
 public final class CommandDispatcher {
 
     private final Map<String, Command> commands = new HashMap<>();
+
+    /** A lock rather than {@code synchronized}, which pins virtual threads to their carrier on Java 21. */
+    private final ReentrantLock turn = new ReentrantLock();
 
     public CommandDispatcher() {
         register("PING", args -> switch (args.size()) {
@@ -24,6 +34,7 @@ public final class CommandDispatcher {
                 : Replies.wrongArity("echo"));
         // redis-cli sends "COMMAND DOCS" on connect to power its hints. An empty answer is enough.
         register("COMMAND", args -> RespValue.Array.EMPTY);
+        KeyspaceCommands.register(this, new Keyspace());
     }
 
     public void register(String name, Command command) {
@@ -51,7 +62,12 @@ public final class CommandDispatcher {
         if (command == null) {
             return unknownCommand(name, args);
         }
-        return command.execute(args);
+        turn.lock();
+        try {
+            return command.execute(args);
+        } finally {
+            turn.unlock();
+        }
     }
 
     private static RespValue unknownCommand(String name, List<byte[]> args) {
