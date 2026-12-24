@@ -41,4 +41,32 @@ class KeyspaceTest {
         assertFalse(keyspace.exists(Key.of("k")));
         assertNull(keyspace.get(Key.of("k")));
     }
+
+    @Test
+    void aKeyIsStillThereInTheMillisecondItExpires() {
+        keyspace.advanceTo(1_000);
+        keyspace.set(Key.of("k"), new byte[] {1}, 1_500);
+        keyspace.advanceTo(1_500);
+        assertEquals(0, keyspace.timeToLive(Key.of("k")));
+        keyspace.advanceTo(1_501);
+        assertEquals(Keyspace.NO_KEY, keyspace.timeToLive(Key.of("k")));
+    }
+
+    @Test
+    void anExpiredKeyLeavesMemoryOnlyWhenSomethingLooksItUp() {
+        keyspace.set(Key.of("asked"), new byte[] {1}, 10);
+        keyspace.set(Key.of("forgotten"), new byte[] {1}, 10);
+        keyspace.advanceTo(11);
+        assertEquals(2, keyspace.size());
+        assertFalse(keyspace.exists(Key.of("asked")));
+        assertEquals(1, keyspace.size());
+    }
+
+    @Test
+    void deletingAnExpiredKeyReportsThatNothingWasThere() {
+        keyspace.set(Key.of("k"), new byte[] {1}, 10);
+        keyspace.advanceTo(11);
+        assertFalse(keyspace.delete(Key.of("k")));
+        assertEquals(0, keyspace.size());
+    }
 }
