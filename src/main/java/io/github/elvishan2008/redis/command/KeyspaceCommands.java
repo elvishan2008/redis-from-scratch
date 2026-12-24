@@ -26,11 +26,14 @@ final class KeyspaceCommands {
         if (args.size() < 2) {
             return Replies.wrongArity("set");
         }
-        if (args.size() > 2) {
-            // EX, PX, NX and XX arrive on day 3. Refusing beats silently ignoring an expiry.
-            return Replies.syntaxError();
+        SetOptions options = SetOptions.parse(args.subList(2, args.size()));
+        // A bad expiry is an error even when NX or XX would have skipped the write, as in Redis.
+        long expiresAt = options.expiresAt(keyspace.now());
+        Key key = new Key(args.getFirst());
+        if (!options.allows(keyspace.exists(key))) {
+            return RespValue.BulkString.NIL;
         }
-        keyspace.set(new Key(args.get(0)), args.get(1));
+        keyspace.set(key, args.get(1), expiresAt);
         return RespValue.SimpleString.OK;
     }
 

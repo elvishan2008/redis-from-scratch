@@ -3,6 +3,7 @@ package io.github.elvishan2008.redis.command;
 import io.github.elvishan2008.redis.protocol.RespValue;
 import io.github.elvishan2008.redis.store.Keyspace;
 import java.nio.charset.StandardCharsets;
+import java.time.InstantSource;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -15,6 +16,9 @@ import java.util.concurrent.locks.ReentrantLock;
  *
  * <p>Every connection has its own thread, but commands run one at a time, as they do in Redis. That
  * makes each command atomic, including those that touch several keys.
+ *
+ * <p>The clock is read once per command. Otherwise a key could expire between the two lookups of
+ * {@code EXISTS k k}, and the reply would be 1.
  */
 public final class CommandDispatcher {
 
@@ -23,7 +27,15 @@ public final class CommandDispatcher {
     /** A lock rather than {@code synchronized}, which pins virtual threads to their carrier on Java 21. */
     private final ReentrantLock turn = new ReentrantLock();
 
+    private final Keyspace keyspace = new Keyspace();
+    private final InstantSource clock;
+
     public CommandDispatcher() {
+        this(InstantSource.system());
+    }
+
+    public CommandDispatcher(InstantSource clock) {
+        this.clock = clock;
         register("PING", args -> switch (args.size()) {
             case 0 -> RespValue.SimpleString.PONG;
             case 1 -> new RespValue.BulkString(args.getFirst());
@@ -34,7 +46,8 @@ public final class CommandDispatcher {
                 : Replies.wrongArity("echo"));
         // redis-cli sends "COMMAND DOCS" on connect to power its hints. An empty answer is enough.
         register("COMMAND", args -> RespValue.Array.EMPTY);
-        KeyspaceCommands.register(this, new Keyspace());
+        KeyspaceCommands.register(this, keyspace);
+        ExpiryCommands.register(this, keyspace);
     }
 
     public void register(String name, Command command) {
@@ -64,7 +77,10 @@ public final class CommandDispatcher {
         }
         turn.lock();
         try {
+            keyspace.advanceTo(clock.millis());
             return command.execute(args);
+        } catch (CommandException e) {
+            return e.reply();
         } finally {
             turn.unlock();
         }
