@@ -74,7 +74,8 @@ class CommandDispatcherTest {
 
     @Test
     void setRefusesOptionsItDoesNotSupportYet() {
-        assertEquals(new RespValue.ErrorReply("ERR syntax error"), call("SET", "k", "v", "EX", "10"));
+        assertEquals(new RespValue.ErrorReply("ERR syntax error"), call("SET", "k", "v", "KEEPTTL"));
+        assertEquals(new RespValue.ErrorReply("ERR syntax error"), call("SET", "k", "v", "EXAT", "1"));
         assertEquals(RespValue.BulkString.NIL, call("GET", "k"));
     }
 
