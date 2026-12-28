@@ -1,6 +1,7 @@
 package io.github.elvishan2008.redis.command;
 
 import io.github.elvishan2008.redis.protocol.RespValue;
+import io.github.elvishan2008.redis.store.ExpirySample;
 import io.github.elvishan2008.redis.store.Keyspace;
 import java.nio.charset.StandardCharsets;
 import java.time.InstantSource;
@@ -81,6 +82,27 @@ public final class CommandDispatcher {
             return command.execute(args);
         } catch (CommandException e) {
             return e.reply();
+        } finally {
+            turn.unlock();
+        }
+    }
+
+    /** Removes the expired ones among a few random keys. Takes a turn, as a command does. */
+    ExpirySample removeExpiredSample(int limit) {
+        turn.lock();
+        try {
+            keyspace.advanceTo(clock.millis());
+            return keyspace.removeExpiredSample(limit);
+        } finally {
+            turn.unlock();
+        }
+    }
+
+    /** Keys held in memory, including expired ones that have not been removed yet. */
+    public int keysInMemory() {
+        turn.lock();
+        try {
+            return keyspace.size();
         } finally {
             turn.unlock();
         }
