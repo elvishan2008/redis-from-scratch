@@ -1,5 +1,6 @@
 package io.github.elvishan2008.redis.server;
 
+import io.github.elvishan2008.redis.command.ActiveExpiry;
 import io.github.elvishan2008.redis.command.CommandDispatcher;
 import io.github.elvishan2008.redis.protocol.RespProtocolException;
 import io.github.elvishan2008.redis.protocol.RespReader;
@@ -15,6 +16,8 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
 
 /**
  * Blocking TCP server: one virtual thread per client connection.
@@ -28,12 +31,16 @@ public final class RedisServer implements AutoCloseable {
 
     private final ServerSocket serverSocket;
     private final CommandDispatcher dispatcher;
+    private final ActiveExpiry activeExpiry;
+    private final ScheduledExecutorService expiryTimer = Executors.newSingleThreadScheduledExecutor(
+            Thread.ofPlatform().name("redis-expiry").daemon().factory());
     private final ExecutorService connections = Executors.newVirtualThreadPerTaskExecutor();
     private final Set<Socket> clients = ConcurrentHashMap.newKeySet();
     private volatile boolean running;
 
     public RedisServer(int port, CommandDispatcher dispatcher) throws IOException {
         this.dispatcher = dispatcher;
+        this.activeExpiry = new ActiveExpiry(dispatcher);
         this.serverSocket = new ServerSocket();
         serverSocket.setReuseAddress(true);
         serverSocket.bind(new InetSocketAddress(port));
@@ -47,6 +54,17 @@ public final class RedisServer implements AutoCloseable {
     public void start() {
         running = true;
         Thread.ofPlatform().name("redis-accept").start(this::acceptLoop);
+        long interval = ActiveExpiry.INTERVAL.toMillis();
+        expiryTimer.scheduleAtFixedRate(this::removeExpiredKeys, interval, interval, TimeUnit.MILLISECONDS);
+    }
+
+    /** Logs failures here: the timer silently drops a task that throws, and expired keys would pile up. */
+    private void removeExpiredKeys() {
+        try {
+            activeExpiry.runCycle();
+        } catch (RuntimeException e) {
+            LOG.log(System.Logger.Level.ERROR, "active expiry failed", e);
+        }
     }
 
     private void acceptLoop() {
@@ -94,6 +112,7 @@ public final class RedisServer implements AutoCloseable {
     @Override
     public void close() throws IOException {
         running = false;
+        expiryTimer.shutdownNow();
         serverSocket.close();
         for (Socket client : clients) {
             try {

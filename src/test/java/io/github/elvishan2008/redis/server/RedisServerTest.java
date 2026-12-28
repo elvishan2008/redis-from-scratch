@@ -1,12 +1,16 @@
 package io.github.elvishan2008.redis.server;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.github.elvishan2008.redis.command.CommandDispatcher;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
+import java.time.Instant;
+import java.time.InstantSource;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -15,11 +19,17 @@ import org.junit.jupiter.api.Timeout;
 @Timeout(10)
 class RedisServerTest {
 
+    private CommandDispatcher dispatcher;
     private RedisServer server;
 
     @BeforeEach
     void start() throws IOException {
-        server = new RedisServer(0, new CommandDispatcher());
+        start(new CommandDispatcher());
+    }
+
+    private void start(CommandDispatcher dispatcher) throws IOException {
+        this.dispatcher = dispatcher;
+        server = new RedisServer(0, dispatcher);
         server.start();
     }
 
@@ -85,6 +95,38 @@ class RedisServerTest {
             assertEquals("+OK\r\n", receive(first, 5));
             send(second, "GET k\r\nGET missing\r\nDEL k\r\n");
             assertEquals("$5\r\na\r\nb!\r\n$-1\r\n:1\r\n", receive(second, 11 + 5 + 4));
+        }
+    }
+
+    @Test
+    void anExpiredKeyLeavesMemoryWithoutBeingAskedFor() throws Exception {
+        setThenWaitUntilItLeavesMemory();
+    }
+
+    @Test
+    void activeExpiryGoesOnAfterACycleFails() throws Exception {
+        server.close();
+        AtomicInteger cycles = new AtomicInteger();
+        InstantSource failsOnce = () -> {
+            if (Thread.currentThread().getName().equals("redis-expiry") && cycles.getAndIncrement() == 0) {
+                throw new IllegalStateException("clock failed on purpose");
+            }
+            return Instant.now();
+        };
+        start(new CommandDispatcher(failsOnce));
+        setThenWaitUntilItLeavesMemory();
+        assertTrue(cycles.get() > 1);
+    }
+
+    /** The class timeout fails the test if the key never leaves. */
+    private void setThenWaitUntilItLeavesMemory() throws Exception {
+        try (Socket socket = connect()) {
+            send(socket, "SET k v PX 200\r\n");
+            assertEquals("+OK\r\n", receive(socket, 5));
+        }
+        assertEquals(1, dispatcher.keysInMemory());
+        while (dispatcher.keysInMemory() > 0) {
+            Thread.sleep(10);
         }
     }
 
