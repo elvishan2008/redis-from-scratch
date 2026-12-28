@@ -2,6 +2,8 @@ package io.github.elvishan2008.redis.store;
 
 import java.util.HashMap;
 import java.util.Map;
+import java.util.SplittableRandom;
+import java.util.random.RandomGenerator;
 
 /**
  * The in-memory keys, their values and their expiry times.
@@ -12,8 +14,8 @@ import java.util.Map;
  * <p>The keyspace never reads a clock. Time stands still until {@link #advanceTo} is called, so every
  * lookup within one command agrees on whether a key has expired.
  *
- * <p>Expiry is lazy: an expired key is removed when something looks it up. A key nobody asks for again
- * stays in memory until active expiry arrives on day 4.
+ * <p>An expired key is removed when something looks it up (lazy expiry). {@link #removeExpiredSample}
+ * finds the ones nobody asks for again (active expiry).
  *
  * <p>Stored arrays are replaced, never modified in place, because a reply may still be writing one
  * to a socket after its command has finished.
@@ -27,7 +29,20 @@ public final class Keyspace {
     public static final long NO_KEY = -2;
 
     private final Map<Key, Entry> entries = new HashMap<>();
+
+    /** The keys in {@code entries} that have an expiry, so active expiry never looks at the others. */
+    private final RandomKeySet expiring = new RandomKeySet();
+
+    private final RandomGenerator random;
     private long now;
+
+    public Keyspace() {
+        this(new SplittableRandom());
+    }
+
+    Keyspace(RandomGenerator random) {
+        this.random = random;
+    }
 
     /** Moves the keyspace to the given time, in milliseconds since the epoch. */
     public void advanceTo(long epochMillis) {
@@ -51,11 +66,20 @@ public final class Keyspace {
 
     public void set(Key key, byte[] value, long expiresAt) {
         entries.put(key, new Entry(value, expiresAt));
+        if (expiresAt == NO_EXPIRY) {
+            expiring.remove(key);
+        } else {
+            expiring.add(key);
+        }
     }
 
     /** Returns whether the key existed. */
     public boolean delete(Key key) {
-        return live(key) != null && entries.remove(key) != null;
+        if (live(key) == null) {
+            return false;
+        }
+        remove(key);
+        return true;
     }
 
     public boolean exists(Key key) {
@@ -69,9 +93,9 @@ public final class Keyspace {
             return false;
         }
         if (expiresAt <= now) {
-            entries.remove(key);
+            remove(key);
         } else {
-            entries.put(key, new Entry(entry.value(), expiresAt));
+            set(key, entry.value(), expiresAt);
         }
         return true;
     }
@@ -82,7 +106,7 @@ public final class Keyspace {
         if (entry == null || entry.expiresAt() == NO_EXPIRY) {
             return false;
         }
-        entries.put(key, new Entry(entry.value(), NO_EXPIRY));
+        set(key, entry.value(), NO_EXPIRY);
         return true;
     }
 
@@ -95,15 +119,33 @@ public final class Keyspace {
         return entry.expiresAt() == NO_EXPIRY ? NO_EXPIRY : entry.expiresAt() - now;
     }
 
-    /** Entries held in memory, including expired ones nobody has looked up yet. */
-    int size() {
+    /** Checks up to {@code limit} random keys that have an expiry and removes the expired ones. */
+    public ExpirySample removeExpiredSample(int limit) {
+        int checked = 0;
+        int expired = 0;
+        while (checked < limit && !expiring.isEmpty()) {
+            checked++;
+            if (live(expiring.pick(random)) == null) {
+                expired++;
+            }
+        }
+        return new ExpirySample(checked, expired);
+    }
+
+    /** Entries held in memory, including expired ones that have not been removed yet. */
+    public int size() {
         return entries.size();
+    }
+
+    private void remove(Key key) {
+        entries.remove(key);
+        expiring.remove(key);
     }
 
     private Entry live(Key key) {
         Entry entry = entries.get(key);
         if (entry != null && entry.expiredAt(now)) {
-            entries.remove(key);
+            remove(key);
             return null;
         }
         return entry;
