@@ -48,6 +48,7 @@ public final class CommandDispatcher {
         // redis-cli sends "COMMAND DOCS" on connect to power its hints. An empty answer is enough.
         register("COMMAND", args -> RespValue.Array.EMPTY);
         KeyspaceCommands.register(this, keyspace);
+        StringCommands.register(this, keyspace);
         ExpiryCommands.register(this, keyspace);
     }
 

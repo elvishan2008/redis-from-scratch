@@ -31,7 +31,7 @@ final class ExpiryCommands {
         if (args.size() > 2) {
             return Replies.unsupportedOption(new String(args.get(2), StandardCharsets.UTF_8));
         }
-        long seconds = Expiry.parseInteger(args.get(1));
+        long seconds = Integers.parse(args.get(1));
         long expiresAt = Expiry.deadline(seconds, Expiry.SECONDS, keyspace.now(), "expire");
         return flag(keyspace.expireAt(new Key(args.getFirst()), expiresAt));
     }

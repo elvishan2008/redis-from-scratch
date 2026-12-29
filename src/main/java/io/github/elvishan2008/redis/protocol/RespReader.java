@@ -16,7 +16,7 @@ import java.util.List;
 public final class RespReader {
 
     /** Same limit as Redis' default {@code proto-max-bulk-len}. */
-    static final int MAX_BULK_LENGTH = 512 * 1024 * 1024;
+    public static final int MAX_BULK_LENGTH = 512 * 1024 * 1024;
     static final int MAX_ARRAY_LENGTH = 1024 * 1024;
     static final int MAX_LINE_LENGTH = 64 * 1024;
 

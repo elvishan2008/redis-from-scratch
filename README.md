@@ -28,6 +28,8 @@ redis-cli -p 6380 set greeting hello      # OK
 redis-cli -p 6380 get greeting            # "hello"
 redis-cli -p 6380 set lock me nx px 5000  # OK, 5초 안에 다시 하면 (nil)
 redis-cli -p 6380 pttl lock               # 남은 밀리초
+redis-cli -p 6380 incr visits             # (integer) 1
+redis-cli -p 6380 append greeting "!"     # (integer) 6
 ```
 
 ## 진행 현황
@@ -38,7 +40,8 @@ redis-cli -p 6380 pttl lock               # 남은 밀리초
 | 2 | 인메모리 키 공간, `SET`·`GET`·`DEL`·`EXISTS`, 명령 단위 원자성 | 완료 |
 | 3 | `SET` 의 `EX`·`PX`·`NX`·`XX`, `EXPIRE`·`TTL`·`PTTL`·`PERSIST`, 지연 만료 | 완료 |
 | 4 | 능동 만료: 아무도 찾지 않는 만료 키를 표본으로 찾아 지우기 | 완료 |
-| 5 | `INCR`·`DECR`·`INCRBY`·`APPEND`·`STRLEN`, `WRONGTYPE` 오류 | 다음 |
+| 5 | `INCR`·`DECR`·`INCRBY`·`DECRBY`·`APPEND`·`STRLEN` | 완료 |
+| 6 | 파이프라이닝 flush 최적화, `redis-benchmark` 첫 측정 | 다음 |
 
 전체 계획은 [docs/ROADMAP.md](docs/ROADMAP.md) 에 있습니다.
 
@@ -46,7 +49,7 @@ redis-cli -p 6380 pttl lock               # 남은 밀리초
 
 ```
 protocol/  RESP 값 타입, 읽기(RespReader), 쓰기(RespWriter)
-command/   명령 인터페이스, 이름으로 찾는 디스패처, 키 공간 명령, 만료 명령, 능동 만료 주기
+command/   명령 인터페이스, 이름으로 찾는 디스패처, 키 공간 명령, 문자열 명령, 만료 명령, 능동 만료 주기
 store/     키(Key)와 만료 시각을 가진 인메모리 키 공간(Keyspace)
 server/    TCP 서버(연결마다 가상 스레드), 능동 만료 타이머
 ```
@@ -67,4 +70,8 @@ server/    TCP 서버(연결마다 가상 스레드), 능동 만료 타이머
 - **20개를 볼 때마다 잠금을 놓습니다.** 단일 스레드인 Redis 는 한 주기가 끝날 때까지 명령이 기다리지만, 여기서는 주기 중간에 명령이 끼어들 수 있습니다. 이 차이가 응답 시간에 얼마나 보이는지는 아직 재지 않았습니다.
 - **`SET` 과 `EXPIRE` 는 0 이하의 시간을 다르게 다룹니다.** `SET k v EX 0` 은 오류이고, `EXPIRE k 0` 은 키를 지우고 1 을 돌려줍니다. Redis 와 같습니다.
 - **`TTL` 은 반올림합니다.** 400ms 남은 키의 `TTL` 은 0 이지만 키는 아직 있습니다. 정확한 값은 `PTTL` 로 봅니다.
+- **읽고 고쳐 쓰는 명령에 따로 잠금을 두지 않습니다(5일차).** `INCR` 은 읽기, 더하기, 쓰기 세 단계지만, 2일차에 명령을 한 번에 하나씩 실행하게 해 두어서 중간에 끼어들 명령이 없습니다. 연결 여러 개가 같은 키를 동시에 올려도 빠지는 것이 없는지 테스트로 확인합니다.
+- **`SET` 은 만료 시각을 지우고 `INCR` 과 `APPEND` 는 남깁니다.** 1분에 몇 번인지 세는 카운터가 `INCR` 한 번에 만료되지 않는 키가 되면 안 됩니다. 그래서 키 공간에 `set` 과 별개로 `update` 를 두었습니다.
+- **카운터도 문자열입니다.** `INCR` 은 저장된 글자를 정수로 읽고, 더한 값을 다시 글자로 저장합니다. `05` 나 `+5` 는 정수로 치지 않습니다. 결과가 64비트를 넘으면 오류를 돌려주고 값은 그대로 둡니다.
+- **`APPEND` 는 값 전체를 새 배열로 복사합니다.** 응답이 아직 소켓에 쓰고 있을 수 있는 배열을 고치지 않기 위해서입니다. 대신 값이 클수록 느립니다. 맥북에서 100바이트를 덧붙이는 데 값이 1KB 면 약 0.5µs, 1MB 면 약 90µs 걸렸고, 빈 키에서 시작해 두 배로 많이 덧붙이면 전체 시간은 약 네 배가 됐습니다. Redis 는 뒤에 여유 공간을 미리 잡아 두어 대부분 복사하지 않습니다.
 - **아직 없는 옵션은 거절합니다.** `SET k v KEEPTTL` 은 `ERR syntax error`, `EXPIRE k 10 GT` 는 `ERR Unsupported option GT` 입니다. 조용히 무시하면 만료 시각이 뜻과 다르게 남습니다.

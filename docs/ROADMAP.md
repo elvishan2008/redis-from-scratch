@@ -10,9 +10,9 @@
 | 2 | 키 공간, `SET`·`GET`·`DEL`·`EXISTS` | 공유 상태와 동시성 방식 결정 |
 | 3 | `SET` 의 `EX`·`PX`·`NX`·`XX`, `EXPIRE`·`TTL`·`PTTL`·`PERSIST` | 시간 추상화(테스트용 시계) |
 | 4 | 능동 만료: 주기적으로 일부 키를 표본 추출해 지우기 | Redis 의 확률적 만료 알고리즘 |
-| 5 | `INCR`·`DECR`·`INCRBY`·`APPEND`·`STRLEN`, `WRONGTYPE` 오류 | 타입이 있는 값 |
+| 5 | `INCR`·`DECR`·`INCRBY`·`DECRBY`·`APPEND`·`STRLEN` | 읽고 고쳐 쓰는 명령의 원자성 |
 | 6 | 파이프라이닝 flush 최적화, `redis-benchmark` 첫 측정 | 시스템 콜 줄이기 |
-| 7 | 리스트 `LPUSH`·`RPUSH`·`LPOP`·`RPOP`·`LRANGE`·`LLEN` | 자료 구조 선택 |
+| 7 | 리스트 `LPUSH`·`RPUSH`·`LPOP`·`RPOP`·`LRANGE`·`LLEN`, `WRONGTYPE` 오류 | 자료 구조 선택, 타입이 있는 값 |
 
 ## 2주차 — 자료 구조와 지속성
 
