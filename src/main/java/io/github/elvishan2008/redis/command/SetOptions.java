@@ -45,7 +45,7 @@ record SetOptions(boolean onlyIfMissing, boolean onlyIfPresent, byte[] ttl, long
         if (ttl == null) {
             return Keyspace.NO_EXPIRY;
         }
-        long amount = Expiry.parseInteger(ttl);
+        long amount = Integers.parse(ttl);
         if (amount <= 0) {
             throw new CommandException(Replies.invalidExpireTime("set"));
         }

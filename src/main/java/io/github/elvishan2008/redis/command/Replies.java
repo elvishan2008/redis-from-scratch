@@ -22,6 +22,18 @@ public final class Replies {
         return new RespValue.ErrorReply("ERR value is not an integer or out of range");
     }
 
+    public static RespValue.ErrorReply incrementOverflow() {
+        return new RespValue.ErrorReply("ERR increment or decrement would overflow");
+    }
+
+    public static RespValue.ErrorReply decrementOverflow() {
+        return new RespValue.ErrorReply("ERR decrement would overflow");
+    }
+
+    public static RespValue.ErrorReply stringTooLong() {
+        return new RespValue.ErrorReply("ERR string exceeds maximum allowed size (proto-max-bulk-len)");
+    }
+
     public static RespValue.ErrorReply invalidExpireTime(String command) {
         return new RespValue.ErrorReply(
                 "ERR invalid expire time in '" + command.toLowerCase(Locale.ROOT) + "' command");
