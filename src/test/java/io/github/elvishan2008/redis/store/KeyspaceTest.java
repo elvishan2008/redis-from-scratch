@@ -72,6 +72,28 @@ class KeyspaceTest {
     }
 
     @Test
+    void updateKeepsTheExpiryThatSetWouldDrop() {
+        keyspace.set(Key.of("k"), new byte[] {1}, 10);
+        keyspace.update(Key.of("k"), new byte[] {2});
+        assertArrayEquals(new byte[] {2}, keyspace.get(Key.of("k")));
+        assertEquals(10, keyspace.timeToLive(Key.of("k")));
+        keyspace.advanceTo(11);
+        assertEquals(new ExpirySample(1, 1), keyspace.removeExpiredSample(20));
+        assertEquals(0, keyspace.size());
+    }
+
+    @Test
+    void updatingAMissingOrExpiredKeyStoresItWithoutAnExpiry() {
+        keyspace.update(Key.of("missing"), new byte[] {1});
+        keyspace.set(Key.of("expired"), new byte[] {1}, 10);
+        keyspace.advanceTo(11);
+        keyspace.update(Key.of("expired"), new byte[] {2});
+        assertEquals(Keyspace.NO_EXPIRY, keyspace.timeToLive(Key.of("missing")));
+        assertEquals(Keyspace.NO_EXPIRY, keyspace.timeToLive(Key.of("expired")));
+        assertEquals(new ExpirySample(0, 0), keyspace.removeExpiredSample(20));
+    }
+
+    @Test
     void aSampleLooksOnlyAtKeysThatHaveAnExpiry() {
         keyspace.set(Key.of("never"), new byte[] {1});
         keyspace.set(Key.of("overwritten"), new byte[] {1}, 10);

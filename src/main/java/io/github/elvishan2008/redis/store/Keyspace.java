@@ -73,6 +73,12 @@ public final class Keyspace {
         }
     }
 
+    /** Stores a new value and keeps the expiry the key had, if any. */
+    public void update(Key key, byte[] value) {
+        Entry entry = live(key);
+        set(key, value, entry == null ? NO_EXPIRY : entry.expiresAt());
+    }
+
     /** Returns whether the key existed. */
     public boolean delete(Key key) {
         if (live(key) == null) {
